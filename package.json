@@ -1,0 +1,55 @@
+{
+  "name": "save-migration-fuzzer",
+  "version": "1.0.0",
+  "description": "Fuzz game save migrations with corrupted, edge-case old saves and verify no item/currency loss, duplication, crashes, or non-idempotence.",
+  "type": "commonjs",
+  "main": "src/index.cjs",
+  "module": "src/index.mjs",
+  "exports": {
+    ".": {
+      "import": "./src/index.mjs",
+      "require": "./src/index.cjs",
+      "default": "./src/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "save-migration-fuzzer": "bin/save-migration-fuzzer.cjs"
+  },
+  "files": [
+    "src",
+    "bin",
+    "examples",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "demo": "node bin/save-migration-fuzzer.cjs demo"
+  },
+  "keywords": [
+    "game",
+    "save",
+    "migration",
+    "fuzzing",
+    "gamedev",
+    "roblox",
+    "unity",
+    "godot",
+    "datastore",
+    "testing"
+  ],
+  "author": "6afe",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/6afe/save-migration-fuzzer.git"
+  },
+  "bugs": {
+    "url": "https://github.com/6afe/save-migration-fuzzer/issues"
+  },
+  "homepage": "https://github.com/6afe/save-migration-fuzzer#readme"
+}

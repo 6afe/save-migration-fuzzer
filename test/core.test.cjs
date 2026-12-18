@@ -144,3 +144,66 @@ test('ESM entry exposes the same API', async () => {
   assert.equal(typeof esm.fuzzMigrations, 'function');
   assert.equal(esm.default.checksum, checksum);
 });
+
+// ---- v1.1.0 ----
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const bin = path.join(__dirname, '..', 'bin', 'save-migration-fuzzer.cjs');
+const okMigration = (s) => ({ ...s, version: 2, coins: Number.isFinite(s.gold) ? Math.max(0, s.gold) : 0 });
+
+test('custom check: string violation fails with kind invariant and counts', () => {
+  const r = fuzzMigrations({ schema, migrations: [{ from: 1, to: 2, migrate: okMigration }], iterations: 50, seed: 3,
+    check: (b, a) => (a.coins > 5e9 ? null : a.version !== 2 ? 'bad version' : 'level missing' ),
+    invariants: { targetVersion: 2 } });
+  assert.equal(r.ok, false);
+  assert.ok(r.stats.customViolations > 0);
+  assert.match(r.failures[0].message, /level missing/);
+});
+test('custom check: passing, array and object results; invariants.custom array', () => {
+  const base = { schema, migrations: [{ from: 1, to: 2, migrate: okMigration }], iterations: 30, seed: 4, minimize: false };
+  assert.equal(fuzzMigrations({ ...base, check: () => true }).ok, true);
+  assert.equal(fuzzMigrations({ ...base, check: () => [] }).ok, true);
+  const r = fuzzMigrations({ ...base, invariants: { custom: [() => null, () => [{ message: 'a' }, 'b']] } });
+  assert.equal(r.ok, false);
+  assert.match(r.failures[0].message, /a; b/);
+});
+test('custom check that throws is reported, not crashed', () => {
+  const r = fuzzMigrations({ schema, migrations: okMigration, iterations: 5, check: () => { throw new Error('boom'); } });
+  assert.equal(r.ok, false);
+  assert.match(r.failures[0].message, /custom check threw: boom/);
+});
+test('custom check receives clones (cannot corrupt the run)', () => {
+  const r = fuzzMigrations({ schema, migrations: okMigration, iterations: 20, seed: 2,
+    check: (b, a) => { a.coins = -1; b.gold = -1; } });
+  assert.equal(r.ok, true);
+});
+test('schemas: saves from several old versions are generated in rotation', () => {
+  const seen = new Set();
+  fuzzMigrations({ schemas: [{ version: 1, fields: { gold: { type: 'currency' } } }, { version: 2, fields: { coins: { type: 'currency' } } }],
+    migrations: (s) => { seen.add(s.version); return { ...s, version: 3 }; }, iterations: 40, seed: 1, checkIdempotence: false });
+  assert.deepEqual([...seen].sort(), [1, 2]);
+});
+test('types file exists and is wired in package.json', () => {
+  const pkg = require('../package.json');
+  assert.equal(pkg.types, './src/index.d.ts');
+  assert.equal(pkg.exports['.'].types, './src/index.d.ts');
+  const dts = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.d.ts'), 'utf8');
+  for (const name of Object.keys(lib)) assert.ok(dts.includes(name), `index.d.ts missing ${name}`);
+});
+test('CLI --samples replays saves and --out writes minimized failures', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smf-'));
+  fs.writeFileSync(path.join(dir, 'mig.cjs'), `exports.migrations=[{from:1,to:2,migrate:s=>({...s,version:2,coins:(s.gold||0)+100})}];
+exports.invariants={currencyFields:['gold'],rename:{gold:'coins'},targetVersion:2};`);
+  fs.writeFileSync(path.join(dir, 'saves.json'), JSON.stringify([{ version: 1, gold: 50, junk: 'x' }]));
+  const out = path.join(dir, 'repro.json');
+  const r = spawnSync(process.execPath, [bin, 'fuzz', path.join(dir, 'mig.cjs'), '--samples', path.join(dir, 'saves.json'), '--out', out]);
+  assert.equal(r.status, 1, r.stderr.toString());
+  assert.match(r.stdout.toString(), /1 saves/);
+  const repro = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.equal(repro.length, 1);
+  assert.equal(repro[0].junk, undefined);
+  const bad = spawnSync(process.execPath, [bin, 'fuzz', path.join(dir, 'mig.cjs'), '--samples', path.join(dir, 'nope.json')]);
+  assert.equal(bad.status, 2);
+});

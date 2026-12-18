@@ -83,6 +83,22 @@ if (!result.ok) {
 Also exported: `generateSave`, `runMigrations`, `checkInvariants`,
 `minimizeFailingCase`, `applyDeclarative`, `checksum`, `stableStringify`, `createRng`.
 
+### Game-specific checks, several old versions, regression saves
+
+```js
+fuzzMigrations({
+  schemas: [schemaV1, schemaV2],        // generate saves from every old version
+  migrations, invariants,
+  // Anything the built-in invariants can't know: return a message (or array) to fail.
+  check: (before, after) => after.level > 99 && 'level above cap',
+  // also accepted: invariants: { custom: [fnA, fnB] }
+});
+```
+
+CLI: `--samples saves.json` replays a JSON array of real/old saves (exit 1 on any failure),
+and `--out repro.json` writes every minimized failing save so you can commit it as a regression suite.
+TypeScript types ship in the package (`src/index.d.ts`).
+
 ### Declarative migrations
 
 No code needed for the common cases — renames, nested moves, drops, defaults, and

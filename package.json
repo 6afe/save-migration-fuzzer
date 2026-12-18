@@ -1,12 +1,13 @@
 {
   "name": "save-migration-fuzzer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Fuzz game save migrations with corrupted, edge-case old saves and verify no item/currency loss, duplication, crashes, or non-idempotence.",
   "type": "commonjs",
   "main": "src/index.cjs",
   "module": "src/index.mjs",
   "exports": {
     ".": {
+      "types": "./src/index.d.ts",
       "import": "./src/index.mjs",
       "require": "./src/index.cjs",
       "default": "./src/index.cjs"
@@ -51,5 +52,6 @@
   "bugs": {
     "url": "https://github.com/6afe/save-migration-fuzzer/issues"
   },
-  "homepage": "https://github.com/6afe/save-migration-fuzzer#readme"
+  "homepage": "https://github.com/6afe/save-migration-fuzzer#readme",
+  "types": "./src/index.d.ts"
 }

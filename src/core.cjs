@@ -290,10 +290,21 @@ function minimizeFailingCase(input, stillFails) {
   return current;
 }
 
+/** Custom check results: falsy/true = pass; string, {message}, or an array of those = violations. */
+function normalizeCustom(result) {
+  if (!result || result === true) return [];
+  return [].concat(result).filter((r) => r && r !== true).map((r) => (typeof r === 'string'
+    ? { kind: 'custom', message: r }
+    : { kind: 'custom', ...r, message: String(r.message ?? 'custom check failed') }));
+}
+
 /**
  * The main entry point.
  *   fuzzMigrations({ schema, migrations, invariants, iterations, seed, ... })
  * schema may be omitted if you pass `generate(rng)` or fixed `samples: [...]`.
+ * `schemas: [v1, v2, ...]` fuzzes saves from every old version in rotation.
+ * `check(before, after)` (or `invariants.custom`, fn or array) adds game-specific
+ * assertions: return a message string / {message} / array of them to fail.
  * Returns { ok, seed, iterations, failures, minimalFailingCase, stats }.
  * Each failure: { iteration, kind: 'crash'|'invariant'|'not-idempotent', message, input, output?, minimal }.
  */
@@ -304,13 +315,19 @@ function fuzzMigrations(config = {}) {
   const maxFailures = config.maxFailures ?? 10;
   const failures = [];
   const started = Date.now();
-  let crashes = 0, invariantViolations = 0, notIdempotent = 0;
+  let crashes = 0, invariantViolations = 0, notIdempotent = 0, customViolations = 0;
+  const customChecks = [config.check, config.invariants && config.invariants.custom]
+    .flat().filter((f) => typeof f === 'function');
 
   const evaluate = (input) => {
     let output;
     try { output = runMigrations(input, config.migrations); }
     catch (err) { return { kind: 'crash', message: String(err && err.message || err) }; }
     const violations = checkInvariants(input, output, config.invariants || {});
+    for (const fn of customChecks) {
+      try { violations.push(...normalizeCustom(fn(clone(input), clone(output)))); }
+      catch (err) { violations.push({ kind: 'custom', message: `custom check threw: ${err && err.message || err}` }); }
+    }
     if (violations.length) return { kind: 'invariant', message: violations.map((v) => v.message).join('; '), violations, output };
     if (config.checkIdempotence !== false) {
       try {
@@ -328,11 +345,15 @@ function fuzzMigrations(config = {}) {
   for (let i = 0; i < iterations && failures.length < maxFailures; i++) {
     const input = config.samples ? clone(config.samples[i % config.samples.length])
       : config.generate ? config.generate(rng, i)
-      : generateSave(config.schema || { fields: {} }, rng, config);
+      : generateSave(Array.isArray(config.schemas) && config.schemas.length
+        ? config.schemas[i % config.schemas.length] : config.schema || { fields: {} }, rng, config);
     const failure = evaluate(input);
     if (!failure) continue;
     if (failure.kind === 'crash') crashes++;
-    else if (failure.kind === 'invariant') invariantViolations++;
+    else if (failure.kind === 'invariant') {
+      invariantViolations++;
+      if (failure.violations.some((v) => v.kind === 'custom')) customViolations++;
+    }
     else notIdempotent++;
     const minimal = config.minimize === false ? input
       : minimizeFailingCase(input, (cand) => { const f = evaluate(cand); return f && f.kind === failure.kind; });
@@ -341,7 +362,7 @@ function fuzzMigrations(config = {}) {
   return {
     ok: failures.length === 0, seed, iterations,
     failures, minimalFailingCase: failures[0]?.minimal ?? null,
-    stats: { crashes, invariantViolations, notIdempotent, durationMs: Date.now() - started },
+    stats: { crashes, invariantViolations, notIdempotent, customViolations, durationMs: Date.now() - started },
   };
 }
 

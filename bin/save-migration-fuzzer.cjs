@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { fuzzMigrations } = require('../src/core.cjs');
@@ -8,6 +9,7 @@ const HELP = `save-migration-fuzzer — fuzz game save migrations before your pl
 
 Usage:
   save-migration-fuzzer fuzz <migration-module> [--iterations N] [--seed S] [--json]
+                                     [--samples saves.json] [--out repro.json]
   save-migration-fuzzer demo [--iterations N] [--seed S] [--json]
   save-migration-fuzzer --help
 
@@ -16,6 +18,9 @@ The migration module (ESM or CJS) exports:
   export const migrations = [ { from: 1, to: 2, migrate: (save) => ({ ...save, version: 2 }) } ];
   export const invariants = { currencyFields: ['coins'], inventoryFields: ['bag'], targetVersion: 2 };
 (or a default export with those keys; migrations may also be a declarative mapping)
+
+--samples replays a JSON array of real/old saves instead of generating them (regression suite).
+--out writes every minimized failing save to a JSON array, ready to feed back via --samples.
 
 Exit code: 0 = all saves survived, 1 = failures found, 2 = usage/load error.`;
 
@@ -27,6 +32,10 @@ function parseArgs(argv) {
     if (a === '--json') opts.json = true;
     else if (a === '--iterations' || a === '-n') opts.iterations = Number(argv[++i]);
     else if (a === '--seed') opts.seed = Number(argv[++i]);
+    else if (a === '--samples') opts.samples = argv[++i];
+    else if (a === '--out') opts.out = argv[++i];
+    else if (a.startsWith('--samples=')) opts.samples = a.slice(10);
+    else if (a.startsWith('--out=')) opts.out = a.slice(6);
     else if (a.startsWith('--iterations=')) opts.iterations = Number(a.split('=')[1]);
     else if (a.startsWith('--seed=')) opts.seed = Number(a.split('=')[1]);
     else positional.push(a);
@@ -109,7 +118,20 @@ async function main() {
     catch (err) { console.error(`Could not load ${target}: ${err.message}`); return 2; }
     const config = { ...(mod.default || {}), ...mod };
     if (!config.migrations) { console.error('Module must export `migrations` (and usually `schema` + `invariants`)'); return 2; }
-    const result = fuzzMigrations({ ...config, iterations: opts.iterations, seed: opts.seed });
+    const run = { ...config, iterations: opts.iterations, seed: opts.seed };
+    if (opts.samples) {
+      try {
+        const samples = JSON.parse(fs.readFileSync(path.resolve(opts.samples), 'utf8'));
+        if (!Array.isArray(samples) || !samples.length) throw new Error('expected a non-empty JSON array of saves');
+        run.samples = samples;
+        if (!process.argv.some((a) => a === '--iterations' || a === '-n' || a.startsWith('--iterations='))) run.iterations = samples.length;
+      } catch (err) { console.error(`Could not read --samples ${opts.samples}: ${err.message}`); return 2; }
+    }
+    const result = fuzzMigrations(run);
+    if (opts.out) {
+      try { fs.writeFileSync(path.resolve(opts.out), JSON.stringify(result.failures.map((f) => f.minimal), null, 2) + '\n'); }
+      catch (err) { console.error(`Could not write --out ${opts.out}: ${err.message}`); return 2; }
+    }
     report(result, opts, `fuzz ${target}`);
     return result.ok ? 0 : 1;
   }
